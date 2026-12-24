@@ -1,0 +1,8 @@
+# n8n exports can embed secrets/credentials if exported "with credentials"
+*.credentials.json
+.env
+.env.*
+!.env.example
+node_modules/
+.DS_Store
+*.log

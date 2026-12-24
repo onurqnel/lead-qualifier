@@ -1,0 +1,15 @@
+{
+  "rules_version": "1.0.0",
+  "updated_at": "2026-08-17",
+  "owner": "Onur",
+  "blocked_email_domains": [
+    "gmail.com", "hotmail.com", "outlook.com", "yahoo.com",
+    "icloud.com", "proton.me", "mail.ru"
+  ],
+  "min_message_length": 20,
+  "auto_qualify_if": {
+    "min_company_size": 100,
+    "industries": ["agency", "marketing", "creative", "tax", "accounting"]
+  },
+  "notes": "Anything ambiguous goes to the LLM. If the LLM is unsure, needs_review."
+}

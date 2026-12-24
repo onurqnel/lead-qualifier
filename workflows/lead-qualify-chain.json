@@ -1,0 +1,791 @@
+{
+  "name": "lead-qualify-chain",
+  "nodes": [
+    {
+      "parameters": {
+        "formTitle": "Talk to us",
+        "formDescription": "Tell us about your team and the task eating its week.",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "full_name",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "email",
+              "fieldType": "email",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "company",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "company_size",
+              "fieldType": "number",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "industry",
+              "fieldType": "dropdown",
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "agency"
+                  },
+                  {
+                    "option": "marketing"
+                  },
+                  {
+                    "option": "creative"
+                  },
+                  {
+                    "option": "tax"
+                  },
+                  {
+                    "option": "accounting"
+                  },
+                  {
+                    "option": "other"
+                  }
+                ]
+              },
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "message",
+              "fieldType": "textarea",
+              "requiredField": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "8caa0005-0099-41f1-8995-7e0dcb62d095",
+      "name": "Form Trigger",
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.2,
+      "position": [
+        -896,
+        128
+      ],
+      "webhookId": "75f03cb6-6031-4de9-a881-61d3cf98af77"
+    },
+    {
+      "parameters": {
+        "url": "=https://raw.githubusercontent.com/onurqnel/brixon-lead-qualifier/main/rules.json?cb={{ Date.now() }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "id": "6edb17a0-da69-4ea8-86ef-d350b9f75ef1",
+      "name": "Fetch Rules",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -688,
+        128
+      ],
+      "notesInFlow": true,
+      "retryOnFail": true,
+      "waitBetweenTries": 2000,
+      "notes": "Kurallar workflow'un DISINDA. cb= parametresi GitHub CDN cache'ini bypass eder - Asama 4 canary'si buna bagli."
+    },
+    {
+      "parameters": {
+        "jsCode": "// Asama 1 - deterministik kural motoru\nconst form  = $('Form Trigger').first().json;\nlet   rules = $('Fetch Rules').first().json;\n\n// raw.githubusercontent.com bazen text/plain doner; o zaman string gelir.\nif (typeof rules === 'string') rules = JSON.parse(rules);\nif (typeof rules.data === 'string') rules = JSON.parse(rules.data);\n\nif (!rules || !rules.rules_version) {\n  throw new Error('rules.json okunamadi veya rules_version alani yok. Fetch Rules ciktisina bak.');\n}\n\nconst email    = String(form.email || '').toLowerCase().trim();\nconst domain   = email.split('@')[1] || '';\nconst size     = Number(form.company_size) || 0;\nconst industry = String(form.industry || '').toLowerCase().trim();\nconst message  = String(form.message || '').trim();\n\nconst base = {\n  full_name: form.full_name,\n  email,\n  company: form.company,\n  company_size: size,\n  industry,\n  message,\n  rules_version: rules.rules_version,\n  decided_by: null,\n  lead_status: null,\n  qualification_reason: null,\n};\n\n// --- 1. Kesin RED kurallari (LLM'e hic gitmez) ---\nconst blocked = rules.blocked_email_domains || [];\nif (blocked.includes(domain)) {\n  return [{ json: { ...base,\n    lead_status: 'not_qualified',\n    qualification_reason: `Free email domain: ${domain}`,\n    decided_by: 'rules' } }];\n}\n\nif (message.length < Number(rules.min_message_length ?? 0)) {\n  return [{ json: { ...base,\n    lead_status: 'not_qualified',\n    qualification_reason: `Message too short (${message.length} chars)`,\n    decided_by: 'rules' } }];\n}\n\n// --- 2. Kesin KABUL kurali ---\nconst q = rules.auto_qualify_if || {};\nif (size >= Number(q.min_company_size ?? Infinity) && (q.industries || []).includes(industry)) {\n  return [{ json: { ...base,\n    lead_status: 'qualified',\n    qualification_reason: `${industry}, ${size} people - meets threshold`,\n    decided_by: 'rules' } }];\n}\n\n// --- 3. Belirsiz: LLM'e gonder ---\nreturn [{ json: { ...base, decided_by: 'pending_llm' } }];\n"
+      },
+      "id": "ac7ea40d-a13a-45ef-9ed7-4a8523c18d33",
+      "name": "Apply Rules",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -464,
+        128
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "2d59b43d-0679-4a6c-be59-998622e7357a",
+              "leftValue": "={{ $json.decided_by }}",
+              "rightValue": "pending_llm",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "3c4b8279-9f1b-477b-ab61-7497cb62bd78",
+      "name": "Needs LLM?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        -240,
+        128
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "content-type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({contents: [{ role: 'user', parts: [{ text: 'Company: ' + $json.company + '\\nSize: ' + $json.company_size + '\\nIndustry: ' + $json.industry + '\\nMessage: ' + $json.message }] }],systemInstruction: { parts: [{ text: \"You are a B2B lead qualifier. Answer ONLY with valid JSON, no markdown, no preamble.\\nSchema:\\n{\\\"decision\\\":\\\"qualified\\\"|\\\"not_qualified\\\"|\\\"unclear\\\",\\\"reason\\\":\\\"<max 15 words>\\\"}\\nQualify if: the company delivers client work with a team, and the message describes a real recurring task. Do not qualify vendors, job seekers, students, or generic outreach. If you cannot tell, answer \\\"unclear\\\".\" }] },generationConfig: { responseFormat: { text: { mimeType: 'APPLICATION_JSON', schema: { type: 'object', properties: { decision: { type: 'string', enum: ['qualified', 'not_qualified', 'unclear'] }, reason: { type: 'string' } }, required: ['decision', 'reason'] } } } } }) }}",
+        "options": {}
+      },
+      "id": "07a22a24-8b41-44ee-99c0-84ad0a5853c4",
+      "name": "LLM Qualify",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        0,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "notesInFlow": true,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "Ry3nieKswlDUDXRR",
+          "name": "Gemini API"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "notes": "Hata durumunda akis durmuyor; hata objesi Validate node'una gidiyor ve needs_review'a dusuyor."
+    },
+    {
+      "parameters": {
+        "jsCode": "const item     = $input.first().json;\nconst upstream = $('Apply Rules').first().json;\n\n// Ham metni cikar. Gemini once, sonra digerleri.\nconst raw =\n  item?.candidates?.[0]?.content?.parts?.[0]?.text ??  // Gemini\n  item?.content?.[0]?.text ??                          // Anthropic\n  item?.choices?.[0]?.message?.content ??              // OpenAI uyumlu\n  item?.text ??\n  '';\n\nconst transportError = !raw;\n\nlet parsed = null;\nif (!transportError) {\n  try {\n    parsed = JSON.parse(String(raw).replace(/```json|```/g, '').trim());\n  } catch (e) {\n    parsed = null;\n  }\n}\n\nconst valid =\n  parsed &&\n  ['qualified', 'not_qualified', 'unclear'].includes(parsed.decision) &&\n  typeof parsed.reason === 'string';\n\n// Cagri patladi VEYA sema tutmadi VEYA model emin degil -> insana git. Tahmin yok.\nif (transportError || !valid || parsed.decision === 'unclear') {\n  let reason;\n  if (transportError) {\n    const err = item?.error?.message ?? item?.error ?? item?.promptFeedback?.blockReason ?? 'empty response';\n    const text = typeof err === 'string' ? err : JSON.stringify(err);\n    // n8n wraps the provider's JSON in an escaped string; flatten it so it reads as one line.\n    reason = `LLM call failed: ${text.replace(/\\\\[n\"]|\\s+/g, ' ').slice(0, 300)}`;\n  }\n  else if (!valid)    reason = 'LLM output failed schema validation';\n  else                reason = `LLM unclear: ${parsed.reason}`;\n\n  return [{ json: { ...upstream,\n    lead_status: 'needs_review',\n    qualification_reason: reason,\n    decided_by: 'llm_fallback' } }];\n}\n\nreturn [{ json: { ...upstream,\n  lead_status: parsed.decision,\n  qualification_reason: parsed.reason,\n  decided_by: 'llm' } }];"
+      },
+      "id": "d3f3ccbd-9fe1-42c5-9489-69573a93fa9d",
+      "name": "Validate LLM Output",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        0
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "234f674a-3f60-4389-a31e-1973213699e0",
+      "name": "Decision Ready",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        464,
+        128
+      ],
+      "notesInFlow": true,
+      "notes": "Asama 2 (Attio Upsert) buraya baglanacak."
+    },
+    {
+      "parameters": {
+        "jsCode": "// Attio'nun sozlesmesi burada kuruluyor.\n// String interpolasyonu YOK -- govde bir nesne olarak insa edilip\n// HTTP node'unda JSON.stringify ile seri hale getiriliyor.\n// Sebep: model tarafindan yazilan qualification_reason icinde tek bir\n// tirnak karakteri, sablonla kurulan JSON'u bozar ve HTTP 400 verir.\n\nconst out = [];\n\nfor (const item of $input.all()) {\n  const d = item.json;\n\n  const fullName = String(d.full_name ?? '').trim();\n  const parts = fullName.split(/\\s+/).filter(Boolean);\n  const lastName  = parts.length > 1 ? parts[parts.length - 1] : '';\n  const firstName = parts.length > 1 ? parts.slice(0, -1).join(' ') : fullName;\n\n  // Attio personal-name: object syntax kullanilirsa UC alan da zorunlu.\n  const body = {\n    data: {\n      values: {\n        email_addresses: [d.email],\n        name: [{\n          first_name: firstName,\n          last_name: lastName,\n          full_name: fullName,\n        }],\n        // select -- bu uc option Attio'da ONCEDEN var olmali, yoksa 400\n        lead_status: d.lead_status,\n        // text\n        qualification_reason: String(d.qualification_reason ?? '').slice(0, 500),\n        rules_version: String(d.rules_version ?? ''),\n        decided_by: String(d.decided_by ?? ''),\n        source: 'n8n-form',\n      },\n    },\n  };\n\n  out.push({ json: { ...d, attio_body: body } });\n}\n\nreturn out;"
+      },
+      "id": "aa58e44f-cb2a-4f55-b147-f13588515329",
+      "name": "Build Attio Body",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        656,
+        128
+      ]
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "https://api.attio.com/v2/objects/people/records",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "matching_attribute",
+              "value": "email_addresses"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.attio_body) }}",
+        "options": {}
+      },
+      "id": "11f9f46a-e191-47e5-aa18-3038aee982c6",
+      "name": "Attio Upsert",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        816,
+        128
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "KYQ6KBte9FpMlPYK",
+          "name": "Attio API"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const err  = $input.first().json;\nconst { attio_body, ...lead } = $('Build Attio Body').first().json;\n\nconst raw = err?.error ?? err;\nconst message = (typeof raw === 'string' ? raw : raw?.message) ?? err?.message ?? 'unknown';\n\n// HTTP kodu: once alan olarak ara, yoksa mesajin basindan cikar (\"404 - ...\")\nconst fromField = raw?.httpCode ?? raw?.statusCode ?? err?.httpCode ?? err?.statusCode;\nconst fromText  = String(message).match(/^\\s*(\\d{3})\\b/);\nconst http_status = Number(fromField ?? fromText?.[1]) || null;\n\n// Saglayicinin kendi mesajini disari cikar. n8n onu \"404 - <json>\" icine sariyor.\nlet clean = String(message);\nconst m = clean.match(/^\\s*\\d{3}\\s*-\\s*([\\s\\S]+)$/);\nif (m) {\n  let inner = m[1].trim();\n  for (let i = 0; i < 2 && typeof inner === 'string'; i++) {\n    try { inner = JSON.parse(inner); } catch (e) { break; }\n  }\n  if (inner && typeof inner === 'object' && inner.message) clean = inner.message;\n}\n\nconst record = {\n  dead_letter: true,\n  stage: 'attio_upsert',\n  ...lead,\n  http_status,\n  error: clean.slice(0, 500),\n  at: new Date().toISOString(),\n};\n\nconsole.error('[dead-letter] ' + JSON.stringify(record));\nreturn [{ json: record }];"
+      },
+      "id": "317ba159-7b74-4899-8511-4c63bd02713b",
+      "name": "Dead Letter",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1136,
+        144
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Attio Upsert'in cevabi lead degil, API kaydi.\n// Lead alanlarini geri birlestiriyoruz + kaydin CRM linkini yakaliyoruz.\n\nconst attio = $input.first().json;\nconst lead  = $('Build Attio Body').first().json;\n\nconst { attio_body, ...rest } = lead;   // govdeyi asagi tasima\n\nreturn [{ json: {\n  ...rest,\n  attio_record_id: attio?.data?.id?.record_id ?? null,\n  attio_web_url:   attio?.data?.web_url ?? null,\n} }];"
+      },
+      "id": "fad60dc6-6d5f-42a6-a20e-6fba32cbc292",
+      "name": "Attio Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1136,
+        16
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c3a30000-cond",
+              "leftValue": "={{ $json.lead_status }}",
+              "rightValue": "not_qualified",
+              "operator": {
+                "type": "string",
+                "operation": "notEquals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "97b9af0f-8284-4a72-8099-b0a617276b1c",
+      "name": "Needs Human?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1344,
+        16
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const SENDER_EMAIL = 'leads@example.com';\nconst REVIEWER     = 'reviewer@example.com';\n\nconst d = $input.first().json;\n\n// Form herkese acik -> message alani saldirgan kontrolunde.\n// HTML maile girmeden once kacisla.\nconst esc = (s) => String(s ?? '')\n  .replace(/&/g, '&amp;')\n  .replace(/</g, '&lt;')\n  .replace(/>/g, '&gt;')\n  .replace(/\"/g, '&quot;');\n\nconst resume = $execution.resumeFormUrl ?? $execution.resumeUrl ?? '';\nconsole.log('[approval] resume url =', resume);\nif (!resume) {\n  throw new Error('Resume URL bos. Onay linki olmadan mail gondermenin anlami yok.');\n}\n\nconst html = [\n  `<p><strong>${esc(d.company)}</strong> &middot; ${esc(d.company_size)} people &middot; ${esc(d.industry)}</p>`,\n  `<p>Decision: <strong>${esc(d.lead_status)}</strong> &mdash; ${esc(d.qualification_reason)}</p>`,\n  `<p>Decided by <code>${esc(d.decided_by)}</code> &middot; rules <code>${esc(d.rules_version)}</code></p>`,\n  `<blockquote style=\"border-left:3px solid #ccc;padding-left:12px;color:#444\">${esc(d.message)}</blockquote>`,\n  `<p><a href=\"${esc(resume)}\">Review and approve</a></p>`,\n  d.attio_web_url ? `<p>CRM record: <a href=\"${esc(d.attio_web_url)}\">${esc(d.attio_web_url)}</a></p>` : '',\n].join('');\n\nconst body = {\n  sender: { name: 'Lead Bot', email: SENDER_EMAIL },\n  to: [{ email: REVIEWER, name: 'Reviewer' }],\n  subject: `Approval needed: ${d.company} - ${d.full_name}`,\n  htmlContent: html,\n  textContent: `${d.company} (${d.company_size}, ${d.industry})\\n${d.lead_status}: ${d.qualification_reason}\\nApprove: ${resume}`,\n};\n\nreturn [{ json: { ...d, brevo_body: body, resume_url: resume } }];"
+      },
+      "id": "1dcf77a7-9b96-4cf8-a0a3-ff6f4a2d162b",
+      "name": "Build Reviewer Email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1568,
+        -80
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.brevo.com/v3/smtp/email",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.brevo_body) }}",
+        "options": {}
+      },
+      "id": "19d37d51-13fc-4d46-ba73-965bc4b519d1",
+      "name": "Notify Reviewer",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1792,
+        -80
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "B6wNtjN9bYerJcdd",
+          "name": "Brevo API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resume": "form",
+        "incomingAuthentication": "basicAuth",
+        "formTitle": "Approve follow-up email",
+        "formDescription": "={{ $('Build Reviewer Email').first().json.full_name }} - {{ $('Build Reviewer Email').first().json.company }} ({{ $('Build Reviewer Email').first().json.company_size }}, {{ $('Build Reviewer Email').first().json.industry }}) - {{ $('Build Reviewer Email').first().json.qualification_reason }}",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "decision",
+              "fieldType": "dropdown",
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "approve"
+                  },
+                  {
+                    "option": "reject"
+                  }
+                ]
+              },
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "note"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "c368746b-06ea-4844-b101-22d8d4e185f9",
+      "name": "Human Approval",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        2016,
+        -80
+      ],
+      "webhookId": "a7f1c2d3-0000-4000-8000-000000000005",
+      "credentials": {
+        "httpBasicAuth": {
+          "id": "2b4sVxlfNRfexONY",
+          "name": "Approval Gate Auth"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Wait node'unun ciktisi form cevabi; lead alanlari onunla gelmiyor.\nconst form = $input.first().json;\nconst lead = $('Build Reviewer Email').first().json;\n\nconst { brevo_body, ...rest } = lead;\n\nconst decision = form.decision ?? form.Decision ?? null;\n\nreturn [{ json: {\n  ...rest,\n  decision,\n  reviewer_note: form.note ?? form.Note ?? '',\n  decided_at: new Date().toISOString(),\n} }];"
+      },
+      "id": "2daa41cc-000b-4df5-ab25-abd03e150135",
+      "name": "Approval Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2224,
+        -80
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c3a30000-cond",
+              "leftValue": "={{ $json.decision }}",
+              "rightValue": "approve",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "f9583874-c563-4107-88ba-41425d957f2e",
+      "name": "Approved?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2448,
+        -80
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const SENDER_EMAIL = 'leads@example.com';\nconst SENDER_NAME  = 'Your Name';\n// -----------------\n\nconst d = $input.first().json;\n\nconst esc = (s) => String(s ?? '')\n  .replace(/&/g, '&amp;')\n  .replace(/</g, '&lt;')\n  .replace(/>/g, '&gt;')\n  .replace(/\"/g, '&quot;');\n\nconst first = String(d.full_name ?? '').trim().split(/\\s+/)[0] || 'there';\n\nconst html = [\n  `<p>Hi ${esc(first)},</p>`,\n  `<p>Thanks for reaching out about ${esc(d.company)} - a human read your message and we would like to talk.</p>`,\n  `<p>Reply to this email with a couple of times that work and we will set something up.</p>`,\n  `<p>${esc(SENDER_NAME)}</p>`,\n].join('');\n\nconst body = {\n  sender: { name: SENDER_NAME, email: SENDER_EMAIL },\n  to: [{ email: d.email, name: d.full_name }],\n  subject: 'Following up on your message',\n  htmlContent: html,\n  textContent: `Hi ${first},\\n\\nThanks for reaching out about ${d.company}. A human read your message and we would like to talk.\\n\\n${SENDER_NAME}`,\n};\n\nreturn [{ json: { ...d, brevo_body: body } }];"
+      },
+      "id": "1e499b30-8323-458d-b32f-8864877dbeed",
+      "name": "Build Followup Email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2672,
+        -192
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.brevo.com/v3/smtp/email",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.brevo_body) }}",
+        "options": {}
+      },
+      "id": "73401187-9662-4f6e-a56f-cfe178429bdc",
+      "name": "Send Followup",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2896,
+        -192
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "B6wNtjN9bYerJcdd",
+          "name": "Brevo API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Writes the reviewer's decision back to the CRM, for approve and reject alike.\nconst d = $input.first().json;\n\nconst approved = d.decision === 'approve';\nconst verdict  = `${approved ? 'Approved' : 'Rejected'} at approval gate${d.reviewer_note ? `: ${d.reviewer_note}` : ''}`;\n\n// Approving an already-qualified lead only releases the email, so the rule or model\n// that qualified it stays on record. In every other case the human made the call.\nconst decidedBy = approved && d.lead_status === 'qualified' ? d.decided_by : 'human';\n\nconst body = {\n  data: {\n    values: {\n      email_addresses: [d.email],\n      lead_status: approved ? 'qualified' : 'not_qualified',\n      qualification_reason: `${verdict} (was: ${d.qualification_reason})`.slice(0, 500),\n      rules_version: String(d.rules_version ?? ''),\n      decided_by: decidedBy,\n      source: 'n8n-form',\n    },\n  },\n};\n\nreturn [{ json: { ...d, attio_body: body } }];"
+      },
+      "id": "df94f805-2b97-49d6-a10c-57cc2bef89f6",
+      "name": "Build Decision Update",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2672,
+        16
+      ]
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "https://api.attio.com/v2/objects/people/records",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "matching_attribute",
+              "value": "email_addresses"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.attio_body) }}",
+        "options": {}
+      },
+      "id": "ee580e1e-8fbf-41d7-a33c-151e2f8bdc54",
+      "name": "Attio Record Decision",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2896,
+        16
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "KYQ6KBte9FpMlPYK",
+          "name": "Attio API"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Form Trigger": {
+      "main": [
+        [
+          {
+            "node": "Fetch Rules",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Rules": {
+      "main": [
+        [
+          {
+            "node": "Apply Rules",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apply Rules": {
+      "main": [
+        [
+          {
+            "node": "Needs LLM?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Needs LLM?": {
+      "main": [
+        [
+          {
+            "node": "LLM Qualify",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Decision Ready",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LLM Qualify": {
+      "main": [
+        [
+          {
+            "node": "Validate LLM Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate LLM Output": {
+      "main": [
+        [
+          {
+            "node": "Decision Ready",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Attio Body": {
+      "main": [
+        [
+          {
+            "node": "Attio Upsert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Attio Upsert": {
+      "main": [
+        [
+          {
+            "node": "Attio Result",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Dead Letter",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Decision Ready": {
+      "main": [
+        [
+          {
+            "node": "Build Attio Body",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Attio Result": {
+      "main": [
+        [
+          {
+            "node": "Needs Human?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Needs Human?": {
+      "main": [
+        [
+          {
+            "node": "Build Reviewer Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Reviewer Email": {
+      "main": [
+        [
+          {
+            "node": "Notify Reviewer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notify Reviewer": {
+      "main": [
+        [
+          {
+            "node": "Human Approval",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Human Approval": {
+      "main": [
+        [
+          {
+            "node": "Approval Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Approval Result": {
+      "main": [
+        [
+          {
+            "node": "Approved?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Approved?": {
+      "main": [
+        [
+          {
+            "node": "Build Followup Email",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Build Decision Update",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Decision Update",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Followup Email": {
+      "main": [
+        [
+          {
+            "node": "Send Followup",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Decision Update": {
+      "main": [
+        [
+          {
+            "node": "Attio Record Decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "356f75af-4726-446f-ac7c-fe465348cb46",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "7269b2322f77981536ade377de059ed16c69bcd6e3da49126a6dbe6b6dc3ef64"
+  },
+  "nodeGroups": [],
+  "id": "mh8hxDkWfAjHRPRd",
+  "tags": []
+}

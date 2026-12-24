@@ -1,0 +1,208 @@
+{
+  "name": "propagation-canary",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "7349ed3b-f2d2-4a32-ba0c-6fd6758211a8",
+      "name": "Run Canary",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -112,
+        -80
+      ]
+    },
+    {
+      "parameters": {
+        "url": "=https://raw.githubusercontent.com/onurqnel/brixon-lead-qualifier/main/rules.json?cb={{ Date.now() }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "id": "4b233c05-3a70-4d0c-a0f5-c52683a85d0c",
+      "name": "Read Expected Version",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        112,
+        -80
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://localhost:5678/form/75f03cb6-6031-4de9-a881-61d3cf98af77",
+        "sendBody": true,
+        "contentType": "multipart-form-data",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "field-0",
+              "value": "=Canary {{ $execution.id }}"
+            },
+            {
+              "name": "field-1",
+              "value": "canary@example.com"
+            },
+            {
+              "name": "field-2",
+              "value": "Canary Co"
+            },
+            {
+              "name": "field-3",
+              "value": "500"
+            },
+            {
+              "name": "field-4",
+              "value": "agency"
+            },
+            {
+              "name": "field-5",
+              "value": "canary ping"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "7a99c705-6767-4b44-811e-f310cca46900",
+      "name": "Submit Canary Lead",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        336,
+        -80
+      ]
+    },
+    {
+      "parameters": {
+        "amount": 10
+      },
+      "id": "975a400a-e3ab-4409-8375-6d50e79fa282",
+      "name": "Wait For Chain",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        560,
+        -80
+      ],
+      "webhookId": "dd7cad12-657e-4d5e-b5b0-56358c400179"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.attio.com/v2/objects/people/records/query",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\"filter\":{\"email_addresses\":\"canary@example.com\"},\"limit\":1}",
+        "options": {}
+      },
+      "id": "fb9f06c9-b451-403d-9cfa-904eed51d846",
+      "name": "Read Back From Attio",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        768,
+        -80
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "KYQ6KBte9FpMlPYK",
+          "name": "Attio API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const expected = $('Read Expected Version').first().json.rules_version;\nconst body     = $('Read Back From Attio').first().json;\nconst record   = body?.data?.[0];\n\nif (!record) {\n  throw new Error(\n    'PROPAGATION FAILED - no canary record in Attio. ' +\n    'The lead never reached the CRM, so propagation cannot be checked.'\n  );\n}\n\n// The canary reuses one email address, so an old record can outlive a dead chain.\n// The execution id in the name proves this run wrote it.\nconst expectedName = `Canary ${$execution.id}`;\nconst actualName   = record?.values?.name?.[0]?.full_name ?? null;\n\nif (actualName !== expectedName) {\n  throw new Error(\n    `PROPAGATION FAILED - Attio holds \"${actualName}\", expected \"${expectedName}\". ` +\n    `This run's lead was not written to the CRM in time.`\n  );\n}\n\nconst actual = record?.values?.rules_version?.[0]?.value ?? null;\n\nif (expected !== actual) {\n  throw new Error(\n    `PROPAGATION FAILED - rules.json says ${expected}, ` +\n    `live workflow wrote ${actual}. The update did not arrive.`\n  );\n}\n\nreturn [{ json: {\n  test: 'propagation',\n  passed: true,\n  version: actual,\n  record_url: record?.web_url ?? null,\n  checked_at: new Date().toISOString(),\n} }];"
+      },
+      "id": "aa860fe0-50e0-40a6-ab0c-ee895f84c7ec",
+      "name": "Assert Propagation",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        992,
+        -80
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Run Canary": {
+      "main": [
+        [
+          {
+            "node": "Read Expected Version",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Expected Version": {
+      "main": [
+        [
+          {
+            "node": "Submit Canary Lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Submit Canary Lead": {
+      "main": [
+        [
+          {
+            "node": "Wait For Chain",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait For Chain": {
+      "main": [
+        [
+          {
+            "node": "Read Back From Attio",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Back From Attio": {
+      "main": [
+        [
+          {
+            "node": "Assert Propagation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "c435a616-16b6-4cc5-ba3b-19217df6daf5",
+  "meta": {
+    "instanceId": "7269b2322f77981536ade377de059ed16c69bcd6e3da49126a6dbe6b6dc3ef64"
+  },
+  "nodeGroups": [],
+  "id": "3BjdZYswAkJ3TxRb",
+  "tags": []
+}
